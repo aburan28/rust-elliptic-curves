@@ -21,3 +21,4 @@ extend-ignore-re = [
 "Claus" = "Claus"
 # Robert Merget (Raccoon attack author)
 "Merget" = "Merget"
+CNA = "CNA"

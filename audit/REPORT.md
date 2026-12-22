@@ -417,7 +417,7 @@ The branch carrying this report also carries fixes. Upstream `master` was merged
 | C-F3 k256 `FieldElement` `PrimeField` contract | Open: needs a normalisation strategy decision (performance trade-off). | |
 | F-F2 bignp256 `hash_secret_to_curve` truncation | Open: API change (`&[u8; 32]`). | |
 
-Ready-to-file upstream reports for every open item, split into private advisories and public issues per the upstream `SECURITY.md`, are in `audit/upstream-issues/` (see `INDEX.md` there).
+Ready-to-file upstream reports for every open item, split into private advisories and public issues per the upstream `SECURITY.md`, are in `audit/upstream-issues/` (see `INDEX.md` there), together with a CERT/CC submission package in `audit/upstream-issues/cert/` for reporting through a coordinator instead.
 
 Verification of the fixes: `cargo fmt --all -- --check`, `typos`, `cargo clippy --all --all-features -- -D warnings` and `cargo doc --workspace --all-features --no-deps` are clean; `cargo test --workspace --release` passes; each new regression test was observed to fail before its fix. The ctgrind harness was rebuilt against the patched tree and re-run on the `x448`, `ed448-mul` and `ed448-sign` cases (results in §5 remain: 0, 2 benign, 2 benign contexts).
 

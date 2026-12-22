@@ -7,6 +7,8 @@ One file per report, ready to paste. Each file starts with an HTML comment namin
 Private advisory forms: [elliptic-curves](https://github.com/RustCrypto/elliptic-curves/security/advisories/new), [signatures](https://github.com/RustCrypto/signatures/security/advisories/new), [traits](https://github.com/RustCrypto/traits/security/advisories/new).
 Public issue forms: [elliptic-curves](https://github.com/RustCrypto/elliptic-curves/issues/new), [signatures](https://github.com/RustCrypto/signatures/issues/new), [traits](https://github.com/RustCrypto/traits/issues/new), [formats](https://github.com/RustCrypto/formats/issues/new).
 
+**Reporting through CERT/CC instead of the project:** `cert/CERT-VINCE-submission.md` holds field-by-field answers for the CERT/CC Vulnerability Reporting Form (https://www.kb.cert.org/vuls/vulcoordrequest/) covering the nine exploitable items, and `cert/CERT-attachment.md` is the single attachment the form allows. CERT/CC forwards coordinated reports to the vendor and lets the reporter withhold only their contact details; its standard disclosure window is 45 days.
+
 `file.sh` in this directory files them with your own `gh` login: run it without arguments for a dry run, then `./file.sh --go` (optionally `--repo OWNER/NAME`, `--private-only`, `--public-only`). Private drafts go through the repository's private vulnerability report endpoint, public ones through `gh issue create`; `filed.log` records each result so a re-run never files twice.
 
 Fixes referenced as "implemented in the fork" are in https://github.com/aburan28/rust-elliptic-curves/pull/2 (commit `77f7f62`). Note that the fork PR is public, so the fixed items are already visible there; the private channel is still the right one for first contact with the maintainers.
