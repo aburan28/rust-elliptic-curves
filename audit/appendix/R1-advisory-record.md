@@ -45,7 +45,7 @@
 | [GHSA-5x2r-hc65-25f9](https://github.com/RustCrypto/signatures/security/advisories/GHSA-5x2r-hc65-25f9) / CVE-2026-24850 | ml-dsa <0.1.0-rc.4 | malleability | Regression changed `<` to `<=` in hint-index monotonic check |
 | [GHSA-h37v-hp6w-2pp8](https://github.com/RustCrypto/signatures/security/advisories/GHSA-h37v-hp6w-2pp8) | ml-dsa <0.1.0-rc.5 | logic | `UseHint` treated r0 = 0 as positive; valid signatures rejected |
 | [RUSTSEC-2023-0079](https://rustsec.org/advisories/RUSTSEC-2023-0079.html) | pqc_kyber, no fix | timing (KyberSlash) | Secret numerator divided by q |
-| [RUSTSEC-2026-0290](https://rustsec.org/advisories/RUSTSEC-2026-0290.html) | pqc_kyber `avx2`, no fix | CCA break | `cmov` is a no-op, so FO implicit rejection never happens; key recovered in 4,272 queries (ML-KEM-768). Crate unmaintained (0289) |
+| [RUSTSEC-2026-0290](https://rustsec.org/advisories/RUSTSEC-2026-0290.html) | pqc_kyber `avx2`, no fix | CCA break | `cmov` is a no-op, so Fujisaki–Okamoto implicit rejection never happens; key recovered in 4,272 queries (ML-KEM-768). Crate unmaintained (0289) |
 | [RUSTSEC-2026-0426](https://rustsec.org/advisories/RUSTSEC-2026-0426.html) | orion 0.17.16 / 0.18.1 | timing (LLVM) | `conditional_sub_u32` became a branch without cmov (i586, s390x; ML-DSA also x86_64) |
 | [RUSTSEC-2026-0076](https://rustsec.org/advisories/RUSTSEC-2026-0076.html) / [0077](https://rustsec.org/advisories/RUSTSEC-2026-0077.html) | libcrux-ml-dsa <0.0.8 | panic; verify logic | Last-row hint counter unbounded; wrong z-norm bound |
 | [RUSTSEC-2026-0125](https://rustsec.org/advisories/RUSTSEC-2026-0125.html) / [0126](https://rustsec.org/advisories/RUSTSEC-2026-0126.html) | libcrux-ml-dsa <0.0.9 (AVX2) | forgery under malicious key; reduction | `use_hint` edge case; unreduced inverse-NTT inputs |
@@ -83,7 +83,7 @@ Unadvised: ml-dsa 0.1.3 and ml-kem 0.3.5/0.3.7 (Dec 2026) replace long multiplie
 | [GHSA-ww9q-8r59-xv46](https://github.com/ZcashFoundation/zebra/security/advisories/GHSA-ww9q-8r59-xv46) / CVE-2026-54496 | halo2_gadgets (OSV lists 0.5.0 among fixed versions; per-package mapping UNVERIFIED) | ZK soundness | Missing copy constraint left the base point of variable-base scalar mul under-constrained; Orchard double-spend possible |
 | [RUSTSEC-2021-0075](https://rustsec.org/advisories/RUSTSEC-2021-0075.html) | ark-r1cs-std 0.3.1 | ZK soundness | `mul_by_inverse` added no constraint |
 | [RUSTSEC-2026-0664](https://rustsec.org/advisories/RUSTSEC-2026-0664.html) | ark-crypto-primitives 0.5.1 / 0.6.1 | forgery | Cached Merkle node never compared, so later openings auto-pass |
-| [RUSTSEC-2026-0004](https://rustsec.org/advisories/RUSTSEC-2026-0004.html) | triton-vm 2.0.0 | soundness | FRI randomness mis-sampled |
+| [RUSTSEC-2026-0004](https://rustsec.org/advisories/RUSTSEC-2026-0004.html) | triton-vm 2.0.0 | soundness | FRI randomness incorrectly sampled |
 
 Also in RustSec but not tabulated: aws-lc-sys 2026-0044 to 0048, several `openssl` memory-safety items, rustls DoS and protocol items, vodozemac (non-CT base64, [2024-0354](https://rustsec.org/advisories/RUSTSEC-2024-0354.html); zeroization lost to disabled features, 2024-0342, 2026-0445/0451), snow, rsa forks (sad-rsa [2026-0622](https://rustsec.org/advisories/RUSTSEC-2026-0622.html): leading-zero timing). No RustSec entry found for bls12_381, jubjub, ff, group, pairing, bellman, halo2_proofs, snarkVM/OS, pasta_curves, ark-ff/ec, aes-gcm-siv, chacha20poly1305, ocb3, deoxys, argon2, scrypt, getrandom, ml-kem, or the RustCrypto format crates.
 
