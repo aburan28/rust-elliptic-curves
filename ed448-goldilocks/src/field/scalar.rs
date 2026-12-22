@@ -10,7 +10,7 @@ use core::{
 use elliptic_curve::{
     CurveArithmetic, Generate, PrimeField,
     array::{Array, ArraySize, typenum::Prod},
-    bigint::{Limb, U448, U896, Word, modular::Retrieve},
+    bigint::{NonZero, U448, U512, U896, Word, modular::Retrieve},
     consts::U2,
     ctutils::{self, CtSelect},
     ff::{Field, helpers},
@@ -55,12 +55,15 @@ pub const ORDER: Odd<U448> = Odd::<U448>::from_be_hex(
 );
 /// The order of the scalar field
 const ORDER_MINUS_ONE: U448 = ORDER.as_ref().wrapping_sub(&U448::ONE);
+const ORDER_MINUS_ONE_NZ: NonZero<U448> = NonZero::<U448>::new_unwrap(ORDER_MINUS_ONE);
+/// `ℓ - 1` widened to 512 bits, for reducing 57-byte scalar encodings.
+const ORDER_MINUS_ONE_U512_NZ: NonZero<U512> =
+    NonZero::<U512>::new_unwrap(ORDER_MINUS_ONE.resize::<{ U512::LIMBS }>());
 const HALF_ORDER: U448 = ORDER.as_ref().shr_vartime(1);
 /// The wide order of the scalar field
 pub const WIDE_ORDER: U896 = U896::from_be_hex(
     "00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000003fffffffffffffffffffffffffffffffffffffffffffffffffffffff7cca23e9c44edb49aed63690216cc2728dc58f552378c292ab5844f3",
 );
-const WIDE_ORDER_MINUS_ONE: U896 = WIDE_ORDER.wrapping_sub(&U896::ONE);
 
 /// The modulus of the scalar field as a sequence of 14 32-bit limbs
 pub const MODULUS_LIMBS: [u32; 14] = [
@@ -485,51 +488,55 @@ impl<C: CurveWithScalar> core::fmt::UpperHex for Scalar<C> {
 
 impl<C: CurveWithScalar> Reduce<U448> for Scalar<C> {
     fn reduce(bytes: &U448) -> Self {
-        let (r, underflow) = bytes.borrowing_sub(&ORDER, Limb::ZERO);
-        let underflow = Choice::from((underflow.0 >> (Limb::BITS - 1)) as u8);
-        Self::new(U448::conditional_select(bytes, &r, !underflow))
+        // `rem_vartime` is variable-time only with respect to the (fixed, public)
+        // modulus; it is constant-time with respect to `bytes`.
+        Self::new(bytes.rem_vartime(ORDER.as_nz_ref()))
     }
 }
 
 impl<C: CurveWithScalar> Reduce<ScalarBytes<C>> for Scalar<C> {
     fn reduce(bytes: &ScalarBytes<C>) -> Self {
-        Self::reduce(&U448::from_le_slice(bytes))
+        // `ScalarBytes` can be wider than 56 bytes (57 for Ed448), so reduce the
+        // whole value through the wide path instead of truncating it.
+        let mut wide = WideScalarBytes::<C>::default();
+        wide[..bytes.len()].copy_from_slice(&bytes[..]);
+        C::from_bytes_mod_order_wide(&wide)
     }
 }
 
 impl<C: CurveWithScalar> Reduce<U896> for Scalar<C> {
     fn reduce(bytes: &U896) -> Self {
-        let (r, underflow) = bytes.borrowing_sub(&WIDE_ORDER, Limb::ZERO);
-        let underflow = Choice::from((underflow.0 >> (Limb::BITS - 1)) as u8);
-        Self::new(U896::conditional_select(bytes, &r, !underflow).split().1)
+        let (lo, hi): (U448, U448) = bytes.split();
+        Self::new(U448::rem_wide_vartime((lo, hi), ORDER.as_nz_ref()))
     }
 }
 
 impl<C: CurveWithScalar> ReduceNonZero<U448> for Scalar<C> {
     fn reduce_nonzero(bytes: &U448) -> Self {
-        let (r, underflow) = bytes.borrowing_sub(&ORDER_MINUS_ONE, Limb::ZERO);
-        let underflow = Choice::from((underflow.0 >> (Limb::BITS - 1)) as u8);
-        Self::new(U448::conditional_select(bytes, &r, !underflow).wrapping_add(&U448::ONE))
+        // Reduce modulo `ℓ - 1` into `[0, ℓ - 1)`, then shift into `[1, ℓ - 1]`.
+        Self::new(
+            bytes
+                .rem_vartime(&ORDER_MINUS_ONE_NZ)
+                .wrapping_add(&U448::ONE),
+        )
     }
 }
 
 impl<C: CurveWithScalar> ReduceNonZero<ScalarBytes<C>> for Scalar<C> {
     fn reduce_nonzero(bytes: &ScalarBytes<C>) -> Self {
-        Self::reduce_nonzero(&U448::from_le_slice(bytes))
+        let mut tmp = [0u8; 64];
+        tmp[..bytes.len()].copy_from_slice(&bytes[..]);
+        let reduced: U448 = U512::from_le_slice(&tmp)
+            .rem_vartime(&ORDER_MINUS_ONE_U512_NZ)
+            .resize();
+        Self::new(reduced.wrapping_add(&U448::ONE))
     }
 }
 
 impl<C: CurveWithScalar> ReduceNonZero<U896> for Scalar<C> {
     fn reduce_nonzero(bytes: &U896) -> Self {
-        let (r, underflow) = bytes.borrowing_sub(&WIDE_ORDER_MINUS_ONE, Limb::ZERO);
-        let underflow = Choice::from((underflow.0 >> (Limb::BITS - 1)) as u8);
-
-        Self::new(
-            U896::conditional_select(bytes, &r, !underflow)
-                .split()
-                .1
-                .wrapping_add(&U448::ONE),
-        )
+        let (lo, hi): (U448, U448) = bytes.split();
+        Self::new(U448::rem_wide_vartime((lo, hi), &ORDER_MINUS_ONE_NZ).wrapping_add(&U448::ONE))
     }
 }
 

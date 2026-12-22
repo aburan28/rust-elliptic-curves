@@ -389,7 +389,37 @@ Copies of the PoC sources, the harness, its `Cargo.toml`, and the valgrind summa
 
 ---
 
-## 11. Appendix index
+## 11. Remediation status
+
+The branch carrying this report also carries fixes. Upstream `master` was merged first (PRs #2001, #2002, #2010, #2011, #2012, #2013), which already resolved some findings.
+
+| Finding | Status | Where |
+|---|---|---|
+| H1 P-521 nonce reuse (`ecdsa` 0.17.0 pinned) | **Fixed by upstream sync**: `Cargo.lock` resolves `ecdsa` 0.17.1, `p521` 0.14.1 requires `^0.17.1` (#2010, #2013). Key rotation guidance still applies to keys that signed long prehashes under 0.17.0. | upstream |
+| D-F1 X448 low-order bypass via `u ∈ {p, p+1}` | **Fixed here**: `is_low_order` compares the reduced `u`, so every encoding of a low order point is rejected before any scalar multiplication; `SharedSecret::was_contributory()` added for callers of `from_bytes_unchecked` (a constant-time compare, no branch inside the library). | `ed448-goldilocks/src/montgomery.rs`, `x448/src/lib.rs` |
+| D-F2 Montgomery ladder missing final swap | **Fixed here** with a regression test over odd and even scalars. | `ed448-goldilocks/src/montgomery.rs` |
+| D-F4 Ed448 scalar OR-for-AND range check | **Fixed here** (`&`), test for byte 56. | `ed448-goldilocks/src/edwards/scalar.rs` |
+| D-F5 `Reduce<U448>` single subtraction, `Reduce<U896>` high half, `Reduce<ScalarBytes>` panic, `ReduceNonZero` | **Fixed here**: full reductions via `rem_vartime` / `rem_wide_vartime` / the wide byte path; tests against the independent wide reduction. | `ed448-goldilocks/src/field/scalar.rs` |
+| D-F6 `into_subgroup` returns `4P` | **Fixed here**: returns `self` when torsion-free, per `CofactorGroup`. | `ed448-goldilocks/src/edwards/extended.rs` |
+| D-F8 Non-canonical Ed448 point decoding | **Fixed here**: `y ≥ p`, non-zero padding bits, and `x = 0` with sign bit are rejected in `decompress_unchecked` (RFC 8032 §5.2.3). `CompressedEdwardsY::IDENTITY` corrected to `(0, 1)`. | `ed448-goldilocks/src/edwards/affine.rs` |
+| D-F9 Verifier truncates `ctx.len()` to `u8` | **Fixed by upstream sync** (`u8::try_from` with error). | upstream |
+| E-1 `DecryptingKey` Debug prints the private scalar | **Fixed here**. | `sm2/src/pke/decrypting.rs` |
+| E-2 Unverified plaintext left in buffer | **Fixed by upstream sync** (#2001: `out.fill(0)` on failure). | upstream |
+| E-3 Tag compare not constant-time by construction | **Fixed by upstream sync** (#2001: `ct_eq`). | upstream |
+| E-4 No all-zero-`t` / empty-`C2` rejection | **Fixed here**: `kdf` returns a constant-time non-zero flag combined with the tag check; empty `C2` rejected. | `sm2/src/pke.rs`, `sm2/src/pke/decrypting.rs` |
+| E-5 `d = n−1` accepted | **Fixed here**: rejected in `from_nonzero_scalar` (all constructors route through it). | `sm2/src/dsa/signing.rs` |
+| E-6 No zeroization | **Mitigated here**: `Drop`/`ZeroizeOnDrop` for `SigningKey` and `DecryptingKey`; per-operation `k`, `(1+d)⁻¹`, shared points and KDF buffers wrapped in `Zeroizing`. Hasher and RFC 6979 generator state is not wiped. | `sm2/src` |
+| A-F1 bignp256 compressed-point parity | **Fixed here**: tag derived from `y.is_odd()`; compressed round-trip test added to the shared `test_projective_arithmetic!` macro and a bignp256 ECDSA key round-trip test. `sec1::EncodedPoint::compress()` on already-encoded little-endian points remains wrong (out of tree). | `primeorder/src/affine.rs`, `primeorder/src/dev.rs` |
+| F-F7 P-521 `is_odd` on non-canonical limb | **Fixed here**: parity from the canonical encoding. | `p521/src/arithmetic/field.rs` |
+| D-F3 Decaf448 affine coset leak | Open: a design decision (canonicalise affine coordinates, or drop `AffineCoordinates`/generic ECDH for Decaf). | |
+| D-F7, D-F10 (Elligator `(0,0)`, `from_coordinates` accepting `(1,0)`, `to_edwards` `todo!()`, `SecretKey<Ed448>` panic, prehash bound, `EphemeralSecret: Clone`) | Open. | |
+| C-F1, C-F2, F-F1, F-F3, F-F5, F-F6, A-F2–A-F5 (`ecdsa`, `elliptic-curve`, `sec1`, `rfc6979`) | Open, out of tree (RustCrypto/signatures and RustCrypto/traits). | |
+| C-F3 k256 `FieldElement` `PrimeField` contract | Open: needs a normalisation strategy decision (performance trade-off). | |
+| F-F2 bignp256 `hash_secret_to_curve` truncation | Open: API change (`&[u8; 32]`). | |
+
+Verification of the fixes: `cargo fmt --all -- --check`, `typos`, `cargo clippy --all --all-features -- -D warnings` and `cargo doc --workspace --all-features --no-deps` are clean; `cargo test --workspace --release` passes; each new regression test was observed to fail before its fix. The ctgrind harness was rebuilt against the patched tree and re-run on the `x448`, `ed448-mul` and `ed448-sign` cases (results in §5 remain: 0, 2 benign, 2 benign contexts).
+
+## 12. Appendix index
 
 | File | Contents |
 |---|---|

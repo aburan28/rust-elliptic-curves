@@ -190,7 +190,9 @@ impl CofactorGroup for EdwardsPoint {
     }
 
     fn into_subgroup(self) -> CtOption<Self::Subgroup> {
-        CtOption::new(self.clear_cofactor(), self.is_torsion_free())
+        // `CofactorGroup::into_subgroup` returns `self` when it already lies in the
+        // prime-order subgroup; it must not multiply by the cofactor.
+        CtOption::new(self, self.is_torsion_free())
     }
 
     fn is_torsion_free(&self) -> Choice {
@@ -977,6 +979,29 @@ mod tests {
             )
         );
     }
+    #[test]
+    fn into_subgroup_returns_self_for_torsion_free_points() {
+        let g = EdwardsPoint::GENERATOR;
+        assert_eq!(g.into_subgroup().unwrap(), g);
+        assert_eq!(
+            EdwardsPoint::IDENTITY.into_subgroup().unwrap(),
+            EdwardsPoint::IDENTITY
+        );
+        let p = g.scalar_mul(&EdwardsScalar::from(7u8));
+        assert_eq!(p.into_subgroup().unwrap(), p);
+
+        // A point with a torsion component is rejected rather than cleared.
+        let bytes = hex!(
+            "13b6714c7a5f53101bbec88f2f17cd30f42e37fae363a5474efb4197ed6005df5861ae178a0c2c16ad378b7befed0d0904b7ced35e9f674180"
+        );
+        let torsioned = CompressedEdwardsY(bytes)
+            .decompress_unchecked()
+            .unwrap()
+            .to_edwards();
+        assert!(bool::from(torsioned.into_subgroup().is_none()));
+        assert!(bool::from(torsioned.clear_cofactor().is_torsion_free()));
+    }
+
     #[test]
     fn test_is_torsion_free() {
         assert_eq!(EdwardsPoint::GENERATOR.is_torsion_free().unwrap_u8(), 1u8);

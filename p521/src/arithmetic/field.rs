@@ -201,7 +201,8 @@ impl FieldElement {
     ///
     /// If odd, return `Choice(1)`.  Otherwise, return `Choice(0)`.
     pub fn is_odd(&self) -> Choice {
-        Choice::from((self.0[0] & 1) as u8)
+        // The limbs may hold a non-canonical representative, so use the canonical encoding.
+        Choice::from(self.to_bytes()[65] & 1)
     }
 
     /// Determine if this [`FieldElement`] is even in the SEC1 sense: `self mod 2 == 0`.
@@ -782,6 +783,21 @@ mod tests {
         );
         let ct_option = FieldElement::from_bytes(&overflowing_bytes.into());
         assert!(bool::from(ct_option.is_none()));
+    }
+
+    #[test]
+    fn is_odd_uses_canonical_representative() {
+        assert!(!bool::from((-FieldElement::ZERO).is_odd()));
+
+        for a in [1, 2, 5, u64::MAX] {
+            let a = FieldElement::from_u64(a);
+            assert!(!bool::from((a - a).is_odd()));
+        }
+
+        assert!(bool::from(FieldElement::ONE.is_odd()));
+        assert!(!bool::from(
+            (FieldElement::ONE + FieldElement::ONE).is_odd()
+        ));
     }
 
     #[test]

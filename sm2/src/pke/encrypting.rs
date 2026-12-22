@@ -9,6 +9,7 @@ use elliptic_curve::{
     ops::Reduce,
     rand_core::TryCryptoRng,
     sec1::{Coordinates, ModulusSize, ToSec1Point},
+    zeroize::Zeroizing,
 };
 use sm3::digest::{Digest, FixedOutputReset, Output, Update};
 
@@ -185,10 +186,10 @@ where
     let c2_out = &mut c2_out[..msg.len()];
 
     let mut digest = D::new();
-    let mut hpb: C::AffinePoint;
+    let mut hpb: Zeroizing<C::AffinePoint>;
     loop {
         // A1: generate a random number 𝑘 ∈ [1, 𝑛 − 1] with the random number generator
-        let k = NonZeroScalar::<C>::try_generate_from_rng(rng).map_err(|_| Error)?;
+        let k = Zeroizing::new(NonZeroScalar::<C>::try_generate_from_rng(rng).map_err(|_| Error)?);
 
         // A2: compute point 𝐶1 = [𝑘]𝐺 = (𝑥1, 𝑦1)
         let kg: C::AffinePoint = C::ProjectivePoint::mul_by_generator(&k).into();
@@ -201,20 +202,19 @@ where
         }
 
         // A4: compute point [𝑘]𝑃𝐵 = (𝑥2, 𝑦2)
-        hpb = (s * *k).to_affine();
+        hpb = Zeroizing::new((s * **k).to_affine());
 
         // A5: compute 𝑡 = 𝐾𝐷𝐹(𝑥2||𝑦2, 𝑘𝑙𝑒𝑛)
         // A6: compute 𝐶2 = 𝑀 ⊕ t
-        crate::pke::kdf::<D, C>(&mut digest, hpb, msg, c2_out)?;
+        let t_nonzero = crate::pke::kdf::<D, C>(&mut digest, *hpb, msg, c2_out)?;
 
         // // If 𝑡 is an all-zero bit string, go to A1.
-        // if all of t are 0, xor(c2) == c2
-        if c2_out.iter().zip(msg).any(|(pre, cur)| pre != cur) {
+        if bool::from(t_nonzero) {
             *c1_out = kg;
             break;
         }
     }
-    let encode_point = hpb.to_sec1_point(false);
+    let encode_point = Zeroizing::new(hpb.to_sec1_point(false));
     let (x, y) = match encode_point.coordinates() {
         Coordinates::Uncompressed { x, y } => (x, y),
         _ => unreachable!(),

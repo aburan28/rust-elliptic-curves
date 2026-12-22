@@ -61,6 +61,8 @@ use elliptic_curve::{
     array::typenum::Unsigned,
     ops::Reduce,
     sec1::{self, Coordinates, FromSec1Point, ModulusSize, Sec1Point, ToSec1Point},
+    subtle::{Choice, ConstantTimeEq},
+    zeroize::{Zeroize, Zeroizing},
 };
 use sm3::digest::{FixedOutputReset, Output, OutputSizeUser, Update};
 
@@ -346,7 +348,10 @@ where
 }
 
 /// Performs key derivation using a hash function and elliptic curve point.
-fn kdf<D, C>(hasher: &mut D, kpb: C::AffinePoint, msg: &[u8], c2_out: &mut [u8]) -> Result<()>
+///
+/// XORs `msg` with the derived bit string `t` into `c2_out`, returning whether `t` contains a
+/// non-zero byte (evaluated in constant time).
+fn kdf<D, C>(hasher: &mut D, kpb: C::AffinePoint, msg: &[u8], c2_out: &mut [u8]) -> Result<Choice>
 where
     D: Update + FixedOutputReset,
     C: CurveArithmetic,
@@ -355,7 +360,8 @@ where
 {
     let digest_size = D::output_size();
     let mut ha = Output::<D>::default();
-    let encode_point = kpb.to_sec1_point(false);
+    let mut t_nonzero = Choice::from(0);
+    let encode_point = Zeroizing::new(kpb.to_sec1_point(false));
     let (x, y) = match encode_point.coordinates() {
         Coordinates::Uncompressed { x, y } => (x, y),
         _ => unreachable!(),
@@ -363,7 +369,8 @@ where
 
     hasher.reset();
 
-    msg.chunks(digest_size)
+    let result = msg
+        .chunks(digest_size)
         .zip(c2_out.chunks_mut(digest_size))
         .map(|(input, output)| input.iter().zip(output))
         .enumerate()
@@ -373,9 +380,14 @@ where
             hasher.update(&(i32::try_from(index + 1).map_err(|_| Error)?).to_be_bytes());
             hasher.finalize_into_reset(&mut ha);
 
-            iter.zip(&ha)
-                .for_each(|((input, output), ha)| *output = input ^ ha);
+            iter.zip(&ha).for_each(|((input, output), ha)| {
+                *output = input ^ ha;
+                t_nonzero |= !ha.ct_eq(&0);
+            });
 
             Ok(())
-        })
+        });
+
+    ha.as_mut_slice().zeroize();
+    result.map(|()| t_nonzero)
 }

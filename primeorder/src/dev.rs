@@ -28,6 +28,32 @@ macro_rules! test_projective_arithmetic {
         }
 
         #[test]
+        fn compressed_point_round_trip() {
+            use $crate::elliptic_curve::{
+                group::GroupEncoding as _,
+                point::AffineCoordinates as _,
+                sec1::{FromSec1Point as _, ToSec1Point as _},
+            };
+
+            let mut p = $projective::GENERATOR;
+
+            for _ in 0..64 {
+                let affine = p.to_affine();
+                let encoded = affine.to_sec1_point(true);
+                assert_eq!(encoded.as_bytes()[0], 0x02 + affine.y_is_odd().unwrap_u8());
+                assert_eq!(
+                    $affine::from_sec1_point(&encoded).into_option(),
+                    Some(affine)
+                );
+                assert_eq!(
+                    $affine::from_bytes(&affine.to_bytes()).into_option(),
+                    Some(affine)
+                );
+                p += &$projective::GENERATOR;
+            }
+        }
+
+        #[test]
         fn affine_to_projective() {
             let basepoint_affine = $affine::GENERATOR;
             let basepoint_projective = $projective::GENERATOR;
