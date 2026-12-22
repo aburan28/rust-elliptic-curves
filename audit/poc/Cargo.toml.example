@@ -1,0 +1,34 @@
+[package]
+name = "ctgrind-exp"
+version = "0.1.0"
+edition = "2021"
+
+[workspace]
+
+[dependencies]
+p256 = { path = "/home/user/rust-elliptic-curves/p256", features = ["ecdsa", "ecdh", "hash2curve", "arithmetic"] }
+p224 = { path = "/home/user/rust-elliptic-curves/p224", features = ["ecdsa", "ecdh", "arithmetic"] }
+p521 = { path = "/home/user/rust-elliptic-curves/p521", features = ["ecdsa", "ecdh", "arithmetic", "hash2curve"] }
+k256 = { path = "/home/user/rust-elliptic-curves/k256", features = ["ecdsa", "ecdh", "schnorr", "hash2curve", "arithmetic"] }
+bp256 = { path = "/home/user/rust-elliptic-curves/bp256", features = ["arithmetic", "ecdsa", "sha256"] }
+sm2 = { path = "/home/user/rust-elliptic-curves/sm2", features = ["dsa", "pke", "arithmetic"] }
+ed448-goldilocks = { path = "/home/user/rust-elliptic-curves/ed448-goldilocks", features = ["signing"] }
+x448 = { path = "/home/user/rust-elliptic-curves/x448", features = ["static_secrets"] }
+hash2curve = { path = "/home/user/rust-elliptic-curves/hash2curve" }
+elliptic-curve = { version = "0.14.3", features = ["arithmetic", "ecdh"] }
+signature = "3"
+ecdsa = { version = "0.17", features = ["algorithm"] }
+sha2 = "0.11"
+sm3 = "0.5"
+rand_core = "0.10"
+
+[patch.crates-io]
+ed448-goldilocks = { path = "/home/user/rust-elliptic-curves/ed448-goldilocks" }
+hash2curve = { path = "/home/user/rust-elliptic-curves/hash2curve" }
+primefield = { path = "/home/user/rust-elliptic-curves/primefield" }
+primeorder = { path = "/home/user/rust-elliptic-curves/primeorder" }
+wnaf = { path = "/home/user/rust-elliptic-curves/wnaf" }
+
+[profile.release]
+debug = true
+opt-level = 3

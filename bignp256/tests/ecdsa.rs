@@ -5,12 +5,12 @@
 // Test vectors from https://apmi.bsu.by/assets/files/std/met-v10.zip
 // file met-10145-10-01.pdf, section 6.2
 
-use elliptic_curve::ops::Reduce;
+use elliptic_curve::{ops::Reduce, sec1::ToSec1Point};
 use hex_literal::hex;
 use proptest::prelude::*;
 
 use bignp256::{
-    FieldBytes, NonZeroScalar, Scalar,
+    FieldBytes, NonZeroScalar, PublicKey, Scalar,
     ecdsa::{
         Signature, SigningKey, VerifyingKey,
         signature::{Signer, Verifier},
@@ -71,5 +71,18 @@ proptest! {
 
         let signature = Signature::from_bytes(&signature_bytes).unwrap();
         prop_assert!(sk.verifying_key().verify(&MSG, &signature).is_err());
+    }
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(64))]
+
+    #[test]
+    fn verify_with_compressed_verifying_key_round_trip(sk in signing_key()) {
+        let signature = sk.sign(&MSG);
+        let encoded = sk.verifying_key().to_sec1_point(true);
+        let public_key = PublicKey::from_sec1_point(encoded).unwrap();
+        prop_assert_eq!(public_key, PublicKey::from(sk.verifying_key()));
+        prop_assert!(VerifyingKey::from(public_key).verify(&MSG, &signature).is_ok());
     }
 }

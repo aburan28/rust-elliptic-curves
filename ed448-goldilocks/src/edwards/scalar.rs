@@ -30,8 +30,9 @@ impl CurveWithScalar for Ed448 {
     }
 
     fn from_canonical_bytes(bytes: &ScalarBytes<Self>) -> CtOption<Scalar<Self>> {
-        // Check that the 10 high bits are not set
-        let is_valid = bytes[56].ct_eq(&0) | (bytes[55] >> 6).ct_eq(&0);
+        // Check that the 10 high bits are not set: byte 56 must be zero AND the
+        // two top bits of byte 55 must be zero.
+        let is_valid = bytes[56].ct_eq(&0) & (bytes[55] >> 6).ct_eq(&0);
         let bytes: [u8; 56] = core::array::from_fn(|i| bytes[i]);
         let candidate = Scalar::new(U448::from_le_slice(&bytes));
 
@@ -98,6 +99,101 @@ mod test {
     use hex_literal::hex;
     use proptest::property_test;
     use shake::Shake256;
+
+    #[test]
+    fn from_canonical_bytes_rejects_nonzero_byte_56() {
+        let five = EdwardsScalar::from(5u8);
+        let mut bytes = five.to_bytes_rfc_8032();
+        assert!(bool::from(
+            EdwardsScalar::from_canonical_bytes(&bytes).is_some()
+        ));
+        for b in [1u8, 0x40, 0x80, 0xff] {
+            bytes[56] = b;
+            assert!(
+                bool::from(EdwardsScalar::from_canonical_bytes(&bytes).is_none()),
+                "byte 56 = {b:#x} must be rejected"
+            );
+            assert!(EdwardsScalar::try_from(&bytes[..]).is_err());
+        }
+    }
+
+    #[test]
+    fn reduce_impls_are_full_reductions() {
+        use elliptic_curve::bigint::U896;
+        use elliptic_curve::ops::{Reduce, ReduceNonZero};
+
+        let order: U448 = *ORDER.as_ref();
+
+        // Reduce<U448>: must agree with the wide byte reduction on 2^448 - 1,
+        // and multiples of ℓ must reduce to zero.
+        let mut wide = WideEdwardsScalarBytes::default();
+        wide[..56].fill(0xff);
+        assert_eq!(
+            <EdwardsScalar as Reduce<U448>>::reduce(&U448::MAX),
+            EdwardsScalar::from_bytes_mod_order_wide(&wide)
+        );
+        let two_l = order.wrapping_add(&order);
+        assert_eq!(
+            <EdwardsScalar as Reduce<U448>>::reduce(&two_l),
+            EdwardsScalar::ZERO
+        );
+        assert_eq!(EdwardsScalar::from(two_l), EdwardsScalar::ZERO);
+        let three_l_plus_5 = two_l.wrapping_add(&order).wrapping_add(&U448::from_u64(5));
+        assert_eq!(
+            <EdwardsScalar as Reduce<U448>>::reduce(&three_l_plus_5),
+            EdwardsScalar::from(5u8)
+        );
+
+        // Reduce<U896>: small values come back unchanged (the high half used to be returned).
+        let five_wide = U896::from_u64(5);
+        assert_eq!(
+            <EdwardsScalar as Reduce<U896>>::reduce(&five_wide),
+            EdwardsScalar::from(5u8)
+        );
+        let mut wide = WideEdwardsScalarBytes::default();
+        wide[..112].fill(0xff);
+        assert_eq!(
+            <EdwardsScalar as Reduce<U896>>::reduce(&U896::MAX),
+            EdwardsScalar::from_bytes_mod_order_wide(&wide)
+        );
+
+        // Reduce<ScalarBytes<Ed448>>: 57 bytes must not panic and byte 56 must count.
+        let mut bytes = EdwardsScalarBytes::default();
+        bytes[0] = 5;
+        assert_eq!(
+            <EdwardsScalar as Reduce<EdwardsScalarBytes>>::reduce(&bytes),
+            EdwardsScalar::from(5u8)
+        );
+        bytes[56] = 1; // 5 + 2^448
+        let mut wide = WideEdwardsScalarBytes::default();
+        wide[..57].copy_from_slice(&bytes);
+        let reduced = <EdwardsScalar as Reduce<EdwardsScalarBytes>>::reduce(&bytes);
+        assert_eq!(reduced, EdwardsScalar::from_bytes_mod_order_wide(&wide));
+        assert_ne!(reduced, EdwardsScalar::from(5u8));
+
+        // ReduceNonZero: never zero, and small inputs map predictably.
+        assert_eq!(
+            <EdwardsScalar as ReduceNonZero<U896>>::reduce_nonzero(&five_wide),
+            EdwardsScalar::from(6u8)
+        );
+        assert_eq!(
+            <EdwardsScalar as ReduceNonZero<U448>>::reduce_nonzero(&U448::ZERO),
+            EdwardsScalar::ONE
+        );
+        let l_minus_1 = order.wrapping_sub(&U448::ONE);
+        assert_eq!(
+            <EdwardsScalar as ReduceNonZero<U448>>::reduce_nonzero(&l_minus_1),
+            EdwardsScalar::ONE
+        );
+        let nz = <EdwardsScalar as ReduceNonZero<EdwardsScalarBytes>>::reduce_nonzero(&bytes);
+        assert!(!bool::from(nz.is_zero()));
+        let mut zero_bytes = EdwardsScalarBytes::default();
+        zero_bytes[56] = 0;
+        assert_eq!(
+            <EdwardsScalar as ReduceNonZero<EdwardsScalarBytes>>::reduce_nonzero(&zero_bytes),
+            EdwardsScalar::ONE
+        );
+    }
 
     #[test]
     fn test_basic_add() {

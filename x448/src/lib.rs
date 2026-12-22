@@ -85,6 +85,17 @@ impl SharedSecret {
     pub fn as_bytes(&self) -> &[u8; 56] {
         self.0.as_bytes()
     }
+
+    /// Returns `true` if the shared secret is not the all-zero value.
+    ///
+    /// RFC 7748 §6.2 recommends rejecting an all-zero output, which only occurs
+    /// when the peer's public key is a low order point. [`PublicKey::from_bytes`]
+    /// already rejects those, so this is a defence in depth for callers that use
+    /// [`PublicKey::from_bytes_unchecked`]. The check is constant-time.
+    #[must_use]
+    pub fn was_contributory(&self) -> bool {
+        self.0 != MontgomeryPoint([0u8; 56])
+    }
 }
 
 /// An [`EphemeralSecret`] is a Scalar on Curve448.
@@ -111,7 +122,10 @@ impl EphemeralSecret {
         MontgomeryScalar::from_uint_unchecked(secret)
     }
 
-    /// Performs a Diffie-hellman key exchange between the secret key and an external public key
+    /// Performs a Diffie-hellman key exchange between the secret key and an external public key.
+    ///
+    /// Low order public keys are rejected by [`PublicKey::from_bytes`]. If the key was built
+    /// with [`PublicKey::from_bytes_unchecked`], check [`SharedSecret::was_contributory`].
     #[must_use]
     pub fn diffie_hellman(&self, public_key: &PublicKey) -> SharedSecret {
         // NOTE(security): it is assumed PublicKey is not a low_order. It should be checked when
@@ -159,6 +173,8 @@ fn slice_to_array(bytes: &[u8]) -> [u8; 56] {
 /// [1]: https://github.com/rust-lang/nomicon/issues/59
 #[must_use]
 pub fn x448(scalar_bytes: [u8; 56], point_bytes: [u8; 56]) -> Option<[u8; 56]> {
+    // `PublicKey::from_bytes` rejects every encoding of a low order point, which is the
+    // only way to obtain an all-zero result, so no secret-dependent output check is needed.
     let point = PublicKey::from_bytes(&point_bytes)?;
     let scalar = EphemeralSecret::clamp(scalar_bytes.into()).as_scalar();
     Some((&point.0 * &scalar).0)
@@ -334,6 +350,46 @@ mod test {
         let shared_bob = bob_priv.diffie_hellman(&alice_pub);
 
         assert_eq!(shared_alice.as_bytes()[..], shared_bob.as_bytes()[..]);
+    }
+
+    /// Little-endian encoding of `p = 2^448 - 2^224 - 1`.
+    fn p_bytes() -> [u8; 56] {
+        let mut p = [0xffu8; 56];
+        p[28] = 0xfe;
+        p
+    }
+
+    #[test]
+    fn low_order_points_are_rejected_in_every_encoding() {
+        let scalar = [0x42u8; 56];
+        let p = p_bytes();
+        let mut p_plus_one = [0u8; 56];
+        p_plus_one[28..].fill(0xff);
+        let mut one = [0u8; 56];
+        one[0] = 1;
+        let mut p_minus_one = p;
+        p_minus_one[0] = 0xfe;
+
+        for bad in [[0u8; 56], one, p_minus_one, p, p_plus_one] {
+            assert!(PublicKey::from_bytes(&bad).is_none(), "{bad:02x?}");
+            assert!(x448(scalar, bad).is_none(), "{bad:02x?}");
+            // The unchecked path shows what the checks prevent: an all-zero secret.
+            let unchecked = PublicKey::from_bytes_unchecked(&bad).unwrap();
+            let shared = EphemeralSecret::from(scalar).diffie_hellman(&unchecked);
+            assert_eq!(shared.as_bytes(), &[0u8; 56]);
+            assert!(!shared.was_contributory());
+        }
+
+        // `2^448 - 1` is a non-canonical encoding of `2^224`, which is not low order:
+        // RFC 7748 requires it to be accepted (and reduced).
+        let max = [0xffu8; 56];
+        assert!(PublicKey::from_bytes(&max).is_some());
+        let out = x448(scalar, max).unwrap();
+        assert_ne!(out, [0u8; 56]);
+        assert_eq!(out, x448_unchecked(scalar, max));
+        let shared =
+            EphemeralSecret::from(scalar).diffie_hellman(&PublicKey::from_bytes(&max).unwrap());
+        assert!(shared.was_contributory());
     }
 
     #[test]

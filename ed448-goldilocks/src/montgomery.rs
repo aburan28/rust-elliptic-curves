@@ -105,6 +105,10 @@ impl Mul<&EdwardsScalar> for &MontgomeryPoint {
             swap = bit;
         }
 
+        // Undo the swap left over from the final iteration. Without it an odd
+        // scalar returns `[k+1]P` instead of `[k]P`.
+        ProjectiveMontgomeryPoint::conditional_swap(&mut x0, &mut x1, Choice::from(swap));
+
         x0.to_affine()
     }
 }
@@ -134,10 +138,15 @@ impl MontgomeryPoint {
         todo!()
     }
 
-    /// Returns true if the point is one of the low order points
+    /// Returns true if the point is one of the low order points.
+    ///
+    /// The check is performed on the `u`-coordinate reduced modulo `p`, so the
+    /// non-canonical encodings `p` and `p + 1` (which the ladder treats as `0`
+    /// and `1`) are detected as well as the canonical ones.
     #[must_use]
     pub fn is_low_order(&self) -> bool {
-        (*self == Self::LOW_A) || (*self == Self::LOW_B) || (*self == Self::LOW_C)
+        let u = FieldElement::from_bytes(&self.0);
+        (u.is_zero() | u.ct_eq(&FieldElement::ONE) | u.ct_eq(&FieldElement::MINUS_ONE)).into()
     }
 
     /// View the point as a byte slice
@@ -229,6 +238,56 @@ impl ProjectiveMontgomeryPoint {
 mod tests {
 
     use super::*;
+
+    /// Little-endian encoding of `p = 2^448 - 2^224 - 1`.
+    fn p_bytes() -> [u8; 56] {
+        let mut p = [0xffu8; 56];
+        p[28] = 0xfe;
+        p
+    }
+
+    #[test]
+    fn ladder_matches_edwards_for_odd_and_even_scalars() {
+        use crate::GOLDILOCKS_BASE_POINT as bp;
+        let montgomery_bp = bp.to_montgomery();
+
+        let mut scalars: alloc::vec::Vec<EdwardsScalar> =
+            (1u32..=64).map(EdwardsScalar::from).collect();
+        scalars.push(EdwardsScalar::from(u64::MAX));
+        scalars.push(EdwardsScalar::ZERO - EdwardsScalar::from(2u8)); // ℓ - 2, odd
+        scalars.push(EdwardsScalar::ZERO - EdwardsScalar::ONE); // ℓ - 1, even
+
+        for scalar in scalars {
+            let expected = bp.scalar_mul(&scalar).to_montgomery();
+            assert_eq!(&montgomery_bp * &scalar, expected, "scalar = {scalar:?}");
+        }
+    }
+
+    #[test]
+    fn low_order_check_is_value_based() {
+        assert!(MontgomeryPoint::LOW_A.is_low_order());
+        assert!(MontgomeryPoint::LOW_B.is_low_order());
+        assert!(MontgomeryPoint::LOW_C.is_low_order());
+        assert!(!MontgomeryPoint::GENERATOR.is_low_order());
+
+        // `p` and `p + 1` are non-canonical encodings of `0` and `1`.
+        let p = p_bytes();
+        assert!(MontgomeryPoint(p).is_low_order());
+        let mut p_plus_one = [0u8; 56];
+        p_plus_one[28..].fill(0xff);
+        assert!(MontgomeryPoint(p_plus_one).is_low_order());
+
+        // `2^448 - 1` reduces to `2^224`, which is not a low order point.
+        assert!(!MontgomeryPoint([0xffu8; 56]).is_low_order());
+
+        // Non-canonical encodings of low order points multiply to zero, like the canonical ones.
+        let scalar = EdwardsScalar::from(4u8);
+        assert_eq!(&MontgomeryPoint(p) * &scalar, MontgomeryPoint::LOW_A);
+        assert_eq!(
+            &MontgomeryPoint(p_plus_one) * &scalar,
+            MontgomeryPoint::LOW_A
+        );
+    }
 
     #[test]
     fn test_montgomery_edwards() {

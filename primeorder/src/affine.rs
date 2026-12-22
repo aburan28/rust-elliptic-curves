@@ -389,12 +389,19 @@ where
     C: PrimeCurveParams,
 {
     fn to_sec1_point(&self, compress: bool) -> Sec1Point<C> {
+        let mut y = self.y.to_repr();
+
+        if compress {
+            // `sec1` takes the tag from the low bit of the last byte of `y`, which is only its
+            // parity for big endian field encodings. Only that byte of `y` is used when
+            // compressing, so overwrite it with the parity of the field element.
+            if let Some(last) = y.last_mut() {
+                *last = self.y.is_odd().unwrap_u8();
+            }
+        }
+
         Sec1Point::<C>::ct_select(
-            &Sec1Point::<C>::from_affine_coordinates(
-                &self.x.to_repr(),
-                &self.y.to_repr(),
-                compress,
-            ),
+            &Sec1Point::<C>::from_affine_coordinates(&self.x.to_repr(), &y, compress),
             &Sec1Point::<C>::identity(),
             self.is_identity().into(),
         )

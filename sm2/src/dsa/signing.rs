@@ -25,6 +25,7 @@ use elliptic_curve::{
     ops::Reduce,
     point::AffineCoordinates,
     subtle::{Choice, ConstantTimeEq},
+    zeroize::{Zeroize, ZeroizeOnDrop, Zeroizing},
 };
 use signature::{
     Error, KeypairRef, MultipartSigner, RandomizedMultipartSigner, RandomizedSigner, Result,
@@ -78,7 +79,16 @@ impl SigningKey {
     }
 
     /// Create a signing key from a non-zero scalar.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the scalar is `n - 1`: SM2DSA secret keys must be in `[1, n - 2]`,
+    /// as signing requires `(1 + d)^-1`.
     pub fn from_nonzero_scalar(distid: &DistId, secret_scalar: NonZeroScalar) -> Result<Self> {
+        if bool::from((Scalar::ONE + *secret_scalar).is_zero()) {
+            return Err(Error::new());
+        }
+
         let public_key = PublicKey::from_secret_scalar(&secret_scalar);
         let verifying_key = VerifyingKey::new(distid, public_key)?;
         Ok(Self {
@@ -177,6 +187,14 @@ impl MultipartSigner<Signature> for SigningKey {
 // Other trait impls
 //
 
+impl Drop for SigningKey {
+    fn drop(&mut self) {
+        self.secret_scalar.zeroize();
+    }
+}
+
+impl ZeroizeOnDrop for SigningKey {}
+
 impl AsRef<VerifyingKey> for SigningKey {
     fn as_ref(&self) -> &VerifyingKey {
         &self.verifying_key
@@ -224,34 +242,33 @@ fn sign_prehash_rfc6979(secret_scalar: &Scalar, prehash: &[u8], data: &[u8]) -> 
     // Though SM2DSA doesn't mandate use of RFC6979 it ensures `k` is generated in a uniformly
     // random manner since the algorithm samples from the uniformly random outputs of HMAC-DRBG and
     // uses rejection sampling to find `k` in `[1, n-1]` in an unbiased manner.
-    let mut kgen = rfc6979::KGenerator::<Sm3, U256>::new(
-        &secret_scalar.to_repr(),
-        &e.to_bytes(),
-        data,
-        &Sm2::ORDER,
-    );
+    let mut secret_repr = secret_scalar.to_repr();
+    let mut kgen =
+        rfc6979::KGenerator::<Sm3, U256>::new(&secret_repr, &e.to_bytes(), data, &Sm2::ORDER);
+    secret_repr.as_mut_slice().zeroize();
 
     // TODO(tarcieri): add a loop and retry `kgen.fill_next_k` until we succeed
     let mut k_bytes = FieldBytes::default();
     kgen.fill_next_k(&mut k_bytes);
-    let k = Scalar::from_repr(k_bytes)
-        .into_option()
-        .ok_or_else(Error::new)?;
+    let k = Scalar::from_repr(k_bytes).into_option().map(Zeroizing::new);
+    k_bytes.as_mut_slice().zeroize();
+    let k = k.ok_or_else(Error::new)?;
 
     // A4: calculate the elliptic curve point (x1, y1)=[k]G
     let R = ProjectivePoint::mul_by_generator(&k).to_affine();
 
     // A5: calculate r=(e+x1) modn, return to A3 if r=0 or r+k=n
     let r = e + Scalar::reduce(&R.x());
-    if bool::from(r.is_zero() | (r + k).ct_eq(&Scalar::ZERO)) {
+    if bool::from(r.is_zero() | (r + *k).ct_eq(&Scalar::ZERO)) {
         return Err(Error::new());
     }
 
     // A6: calculate s=((1+dA)^(-1)*(k-r*dA)) modn, return to A3 if s=0
-    let d_plus_1_inv =
-        Option::<Scalar>::from((secret_scalar + &Scalar::ONE).invert()).ok_or_else(Error::new)?;
+    let d_plus_1_inv = Zeroizing::new(
+        Option::<Scalar>::from((secret_scalar + &Scalar::ONE).invert()).ok_or_else(Error::new)?,
+    );
 
-    let s = d_plus_1_inv * (k - (r * secret_scalar));
+    let s = *d_plus_1_inv * (*k - (r * secret_scalar));
 
     // A7: the digital signature of M is (r, s)
     Signature::from_scalars(r, s)
@@ -281,4 +298,28 @@ fn bytes2scalar(mut bytes: &[u8]) -> Scalar {
     }
 
     <Scalar as Reduce<U256>>::reduce(&U256::from_be_slice_truncated(bytes, n_bits))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::SigningKey;
+    use crate::{NonZeroScalar, Scalar, SecretKey};
+
+    fn assert_accepted(d: Scalar, expected: bool) {
+        let d = NonZeroScalar::new(d).unwrap();
+        let bytes = d.to_bytes();
+        let secret_key = SecretKey::from(d);
+
+        assert_eq!(SigningKey::from_nonzero_scalar("", d).is_ok(), expected);
+        assert_eq!(SigningKey::from_bytes("", &bytes).is_ok(), expected);
+        assert_eq!(SigningKey::from_slice("", &bytes).is_ok(), expected);
+        assert_eq!(SigningKey::new("", &secret_key).is_ok(), expected);
+    }
+
+    #[test]
+    fn secret_scalar_range() {
+        assert_accepted(Scalar::ONE, true);
+        assert_accepted(-Scalar::ONE - Scalar::ONE, true);
+        assert_accepted(-Scalar::ONE, false);
+    }
 }

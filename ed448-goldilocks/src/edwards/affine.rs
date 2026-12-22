@@ -482,8 +482,12 @@ impl CompressedEdwardsY {
         28, 255, 211, 58, 215, 194, 160, 5, 30, 156, 120, 135, 64, 152, 163, 108, 115, 115, 234,
         75, 98, 199, 201, 86, 55, 32, 118, 136, 36, 188, 182, 110, 113, 70, 63, 105, 0,
     ]);
-    /// The compressed identity point
-    pub const IDENTITY: Self = Self([0u8; 57]);
+    /// The compressed identity point `(0, 1)`: `y = 1` with the sign bit of `x` clear.
+    pub const IDENTITY: Self = {
+        let mut bytes = [0u8; 57];
+        bytes[0] = 1;
+        Self(bytes)
+    };
 
     /// Attempt to decompress to an `AffinePoint`.
     ///
@@ -492,6 +496,12 @@ impl CompressedEdwardsY {
     #[must_use]
     pub fn decompress_unchecked(&self) -> CtOption<AffinePoint> {
         let [y_bytes @ .., sign] = &self.0;
+
+        // RFC 8032 §5.2.3: the y-coordinate occupies the low 455 bits and must be
+        // canonical (`y < p`); the 7 bits between it and the sign bit are padding
+        // and must be zero.
+        let y_is_canonical = FieldElement::from_repr(y_bytes).is_some();
+        let padding_is_zero = (sign & 0x7f).ct_eq(&0);
 
         // Recover x using y
         let y = FieldElement::from_bytes(y_bytes);
@@ -507,7 +517,13 @@ impl CompressedEdwardsY {
         let is_negative = x.is_negative();
         x.conditional_negate(compressed_sign_bit ^ is_negative);
 
-        CtOption::new(AffinePoint { x, y }, is_res)
+        // RFC 8032 §5.2.3: if `x = 0` and the sign bit is set, decoding fails.
+        let zero_with_sign = x.is_zero() & compressed_sign_bit;
+
+        CtOption::new(
+            AffinePoint { x, y },
+            is_res & y_is_canonical & padding_is_zero & !zero_with_sign,
+        )
     }
 
     /// Attempt to decompress to an `AffinePoint`.
@@ -532,5 +548,97 @@ impl CompressedEdwardsY {
     #[must_use]
     pub const fn to_bytes(&self) -> PointBytes {
         self.0
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use elliptic_curve::bigint::U448;
+
+    /// Little-endian encoding of `p = 2^448 - 2^224 - 1`.
+    fn p_bytes() -> [u8; 56] {
+        let mut p = [0xffu8; 56];
+        p[28] = 0xfe;
+        p
+    }
+
+    /// The smallest `y >= 2` that is the y-coordinate of a curve point.
+    fn small_decodable_y() -> [u8; 57] {
+        for y in 2u8..=255 {
+            let mut bytes = [0u8; 57];
+            bytes[0] = y;
+            if bool::from(CompressedEdwardsY(bytes).decompress_unchecked().is_some()) {
+                return bytes;
+            }
+        }
+        panic!("no small decodable y-coordinate found");
+    }
+
+    #[test]
+    fn identity_constant_decodes_to_the_identity() {
+        let decoded = CompressedEdwardsY::IDENTITY.decompress().unwrap();
+        assert_eq!(decoded.compress().0, CompressedEdwardsY::IDENTITY.0);
+        assert_eq!(decoded.compress().0, AffinePoint::IDENTITY.compress().0);
+    }
+
+    #[test]
+    fn decompress_rejects_non_canonical_y() {
+        let canonical = small_decodable_y();
+
+        // `y + p` encodes the same field element but is not a canonical encoding.
+        let y_plus_p =
+            U448::from_le_slice(&canonical[..56]).wrapping_add(&U448::from_le_slice(&p_bytes()));
+        let mut non_canonical = canonical;
+        non_canonical[..56].copy_from_slice(&y_plus_p.to_le_bytes()[..56]);
+        assert!(bool::from(
+            CompressedEdwardsY(non_canonical)
+                .decompress_unchecked()
+                .is_none()
+        ));
+        assert!(bool::from(
+            CompressedEdwardsY(non_canonical).decompress().is_none()
+        ));
+
+        // `y = p` (a non-canonical zero) is rejected too.
+        let mut y_eq_p = [0u8; 57];
+        y_eq_p[..56].copy_from_slice(&p_bytes());
+        assert!(bool::from(
+            CompressedEdwardsY(y_eq_p).decompress_unchecked().is_none()
+        ));
+    }
+
+    #[test]
+    fn decompress_rejects_nonzero_padding_bits() {
+        let canonical = small_decodable_y();
+        for pad in [0x01u8, 0x40, 0x7f] {
+            let mut padded = canonical;
+            padded[56] |= pad;
+            assert!(
+                bool::from(CompressedEdwardsY(padded).decompress_unchecked().is_none()),
+                "padding {pad:#x} must be rejected"
+            );
+        }
+    }
+
+    #[test]
+    fn decompress_rejects_zero_x_with_sign_bit() {
+        // `y = 1` gives `x = 0` (the identity); the sign bit must then be clear.
+        let mut bytes = [0u8; 57];
+        bytes[0] = 1;
+        assert!(bool::from(
+            CompressedEdwardsY(bytes).decompress_unchecked().is_some()
+        ));
+        bytes[56] = 0x80;
+        assert!(bool::from(
+            CompressedEdwardsY(bytes).decompress_unchecked().is_none()
+        ));
+    }
+
+    #[test]
+    fn generator_round_trips() {
+        let g = EdwardsPoint::GENERATOR.to_affine();
+        let decoded = g.compress().decompress().unwrap();
+        assert_eq!(decoded.compress().0, g.compress().0);
     }
 }
