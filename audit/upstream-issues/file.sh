@@ -27,7 +27,7 @@ if [ "$GO" -eq 1 ]; then
   gh auth status >/dev/null 2>&1 || echo "warning: gh auth status reports no login; run 'gh auth login' if filing fails" >&2
 fi
 LOG=filed.log
-touch "$LOG"
+if [ "$GO" -eq 1 ]; then touch "$LOG"; fi
 for f in private-*.md public-*.md; do
   kind=${f%%-*}
   if [ -n "$KIND" ] && [ "$kind" != "$KIND" ]; then continue; fi
@@ -37,7 +37,7 @@ for f in private-*.md public-*.md; do
   sev=${sev:-medium}
   title=$(grep -m1 '^# ' "$f" | sed 's/^# //')
   body=$(awk 'f { print } /^# / { f = 1 }' "$f")
-  if grep -q "^$f " "$LOG"; then echo "skip (already filed): $f"; continue; fi
+  if [ -f "$LOG" ] && grep -q "^$f " "$LOG"; then echo "skip (already filed): $f"; continue; fi
   printf '== [%s, %s] %s\n   %s\n' "$kind" "$sev" "$repo" "$title"
   if [ "$GO" -eq 1 ]; then
     if [ "$kind" = private ]; then
