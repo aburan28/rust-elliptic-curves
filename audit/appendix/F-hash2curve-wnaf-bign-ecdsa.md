@@ -1,0 +1,35 @@
+# Appendix F — hash2curve, wnaf, bignp256, ECDSA glue (`ecdsa` 0.17.0, `rfc6979` 0.6.0), `elliptic-curve` 0.14.3 parsing
+
+Agent summary. Scratch root S = `/tmp/claude-0/s/304957330756/scratchpad/F-h2c-wnaf-bign` (harness `S/h/src/main.rs`; `S/maps.py`, `S/expand.py`, `S/osslchk.py`, `S/wn/src/main.rs`, `S/h/src/bin/extra.rs`, `S/h/src/bin/p521odd.rs`, `S/ecdsav.py`).
+
+## Summary
+- Nothing leading to key recovery or forgery under correct API use.
+- Confirmed bugs: panic in `ecdsa::Signature::from_str` on non-ASCII input; bign `hash_secret_to_curve` silently truncates/zero-pads to 32 bytes (distinct secrets → same point).
+- Generic ECDSA crate: P-224 recovery can return a key under which the signature does not verify; P-521 with prehash ≥ 66 bytes is incompatible with standard bits2int (the RUSTSEC-2026-0662 mechanism — see main report).
+- `expand_message`, hash_to_field, SSWU maps, bign bake-SWU sign conventions, wNAF recoding and RFC 6979 matched independent reimplementations; exception: P-521 `map_to_curve` on a non-canonical zero.
+- Tests pass for p256, p384, p521, k256, bignp256, wnaf, hash2curve.
+
+## Findings
+- **F1 (Medium DoS, CONFIRMED)** `ecdsa-0.17.0/src/lib.rs:404-409`: `hex.len()` counts bytes, `str::split_at` panics inside a UTF-8 char. `"0"*63 + "é" + "0"*63` parsed as a P-256 signature → `PANIC end byte index 64 is not a char boundary`. All curves. Fix: `split_at_checked` or `is_ascii()` check.
+- **F2 (Medium, misuse-prone API, CONFIRMED)** `bignp256/src/swu.rs:82-103`, `:178`: `hash_secret_to_curve` accepts any `&[u8]`, ignores bytes after 32, zero-pads shorter: `H(x32) == H(x32 || "different suffix")`, `H("abc") == H("abc\0\0")`, `H("") == H([0;32])`. A PAKE-style secret-to-point map loses suffix/session binding. Fix: take `&[u8; 32]` or error on other lengths.
+- **F3 (Low-Medium, CONFIRMED)** `ecdsa-0.17.0/src/recovery.rs:370-392` + `elliptic-curve-0.14.3/src/field.rs:32`: on 64-bit P-224's `Uint` is U256 while the field is 28 bytes; `checked_add(&C::ORDER)` does not overflow U256, `uint_to_bytes` silently drops the top 4 bytes (x′ = r + n − 2^224); recovery never verifies → `Ok(wrong key)`. 40 honest signatures, ids 2/3: `recovered-and-verifies=0, recovered-but-signature-INVALID=46, err=34`. Fix: reject when r + n does not fit / ≥ p; verify after recovery.
+- **F4 (Low interop here; see main report for the key-recovery form, CONFIRMED)** `ecdsa-0.17.0/src/hazmat.rs:164-172`: `from_be_slice_truncated` keeps the LEAST significant 521 bits; FIPS 186-5/SEC1 require the leftmost (`>> 7`); `rfc6979::bits2int` is correct, so k and z are derived inconsistently. 280 cases over 7 curves: `('p521', 66|67|128, standard-verifier-REJECTS)` 15/15; everything else matched exactly. Fix: shift right by `8*len − n_bits`.
+- **F5 (Low, CONFIRMED)** Empty/short prehashes accepted; `verify_prehash(&[])`/`(&[0])` accept a signature over 32 zero bytes; keyless z = 0 forgery (r = x(u·Q), s = r/u) verified `true`; `sign_prehash(&[])` panics in debug (`rfc6979 lib.rs:150`). Fix: minimum prehash length.
+- **F6 (Low, documented behaviour, CONFIRMED)** `elliptic-curve-0.14.3/src/secret_key.rs:164-181`: `SecretKey::from_slice` accepts 24-byte keys on P-384/P-521 and left-pads (192-bit scalar at ~96-bit security); bign pads at the high end; `SigningKey::from_slice` documents a length error but accepts 24 bytes for P-256. Fix: exact length.
+- **F7 (Low/Info, CONFIRMED)** `p521/src/arithmetic/field.rs:203` `is_odd` reads the non-canonical limb (`self.0[0] & 1`), used by `sgn0` (`p521/src/arithmetic/hash2curve.rs:43`): `-ZERO`, `ONE-ONE`, `a-a` give `is_odd()=true, is_zero=true`; `map_to_curve` for u = p, 2p returns the y-negation of the RFC result (3/318 vectors; u = 0 correct). Hash output u ≡ 0 has probability ~2^-521. Fix: `self.to_bytes()[65] & 1`.
+- **F8 smaller**: SEC1 compact tag 0x05 accepted by `PublicKey::from_sec1_bytes`/`VerifyingKey::from_sec1_bytes` (P-256, k256); `der::Signature` accepts r = 0 (conversion rejects); `hash_to_scalar::<NistP256, _, U32>` compiles (caller-chosen L → biased scalar); `WnafScalar::from_le_bytes` silently wrong if bits ≥ `NUM_BITS` set for NUM_BITS 255/446/521 (in-tree implementors are 256/384 bits); bign `Signature::from_scalars` drops upper 16 bytes of s0 (`bignp256/src/ecdsa.rs:103`, code reading); `NORMALIZE_S = false` for NIST/brainpool so (r, n−s) also verifies (do not use signature bytes as IDs).
+
+## Verified safe
+- expand_message: 960 random/boundary cases vs Python `hashlib`, 0 mismatches (SHA-256/384/512, SHAKE128/256; DST lengths 0,1,17,254,255,256,257,1000; output lengths incl. 8160/8161, 16320/16321, 65535; chunked reads); ell ≤ 255 enforced (`xmd.rs:51`); `len` is `u16`; Z_pad uses block size (`xmd.rs:62`); empty DST errors (`expand_msg.rs:77,106`); oversize DSTs hashed (`:79,108`); repo vectors 8/8.
+- hash_to_field (`hash2field.rs:35-50`): L = P-256 48, P-384 72, P-521 98, secp256k1 48, Ed448 84, Decaf448 56, bign 48; sm2/brainpool do not implement `MapToCurve`; reductions matched incl. p, p+1, 2p, 2^(8L)−1, n, n±1; bign reduction little-endian (non-RFC by design).
+- SSWU (318 inputs per curve incl. u = 0 and both exceptional u): matched an independent straight-line SSWU except F7; Z = −10, −12, −4, −11; all outputs on-curve; isogeny `invert().unwrap()` safe (prime-order E′ has no rational kernel points).
+- bign bake-SWU: matched a Python port of bee2 `ecpSWU` on 506 inputs covering both branches incl. s ∈ {0, 1, p−1}; fix 9c61da6 (`swu.rs:141`) leaves no panic found. bign signatures: prehash length strictly 32; s1 < q and nonzero enforced (`ecdsa.rs:80-87`); R = O rejected (`verifying.rs:130`); `bign-genk` range-checks k.
+- OPRF: only `OprfParameters::ID` trait (P256-SHA256, P384-SHA384, P521-SHA512); DeriveKeyPair/HashToScalar/context string not implemented in this repo.
+- wNAF: 3,622,451 cases over windows 2–8 and bit lengths 1–528, with/without debug assertions, 0 failures; vartime callers take only public scalars.
+- RFC 6979/ECDSA: bits2octets reduces mod n; seed order int2octets(x) || bits2octets(h) || ad; matched Python on 7 curves; left-padding correct for short prehashes (P-521 with SHA-512/SHA-256); zero r/s rejected (`lib.rs:241`); verification reduces R.x mod n; repo RFC 6979 + Wycheproof tests pass.
+- DER: negative, leading-zero, empty integers, trailing bytes, long-form/huge lengths rejected; 0 non-canonical acceptances in fuzzing.
+- Parsing: `from_slice` rejects 0, n and larger, lengths 23/33 on P-256, identity, off-curve, hybrid 06/07; `NonZeroScalar::try_from(&[u8])` requires exact length; JWK absent in 0.14.3.
+- Fuzzing: 2,000,000 mutated inputs (not coverage-guided) over PKCS#8, SEC1, SPKI, PEM, DER, fixed signature/public key parsers for P-256, P-521, bign — only panic was F1.
+
+## Open questions
+Other `FromStr`/hex parsers with the `len()`-then-`split_at` pattern across RustCrypto; other `uint_to_bytes` callers where `Uint` is wider than the field; Ed448/Decaf448 hash2curve and external voprf consumers; bake-SWU input length vs STB 34.101.66 text; F7 pattern in other fiat unsaturated fields; constant-time behaviour only inspected by call path.
